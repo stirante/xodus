@@ -279,6 +279,7 @@ pub struct XvdFile {
     drive_data_offset: u64,
     encrypted_section_infos: Vec<EncryptedSectionInfo>,
     user_data_offset: u64,
+    encryption_key_ids: HashMap<u16, uuid::Uuid>,
 }
 
 #[derive(Debug)]
@@ -311,6 +312,10 @@ pub struct SegmentFile {
 impl XvdFile {
     pub fn content_id(&self) -> uuid::Uuid {
         self.header.vduid
+    }
+
+    pub fn encryption_key_ids(&self) -> &HashMap<u16, uuid::Uuid> {
+        &self.encryption_key_ids
     }
 
     fn non_encrypted_prefix_len(&self, start: u64, len: u64) -> u64 {
@@ -354,6 +359,7 @@ impl XvdFile {
         let xvc_info_offset = xvd_header.xvc_info_offset(hash_tree_page_count);
 
         let mut region_headers: Vec<XvcRegionHeader> = Vec::new();
+        let mut encryption_key_ids = HashMap::new();
 
         // TODO: Check if we have proper content type
         if xvd_header.xvc_data_length > 0 {
@@ -361,6 +367,7 @@ impl XvdFile {
                 .await
                 .expect("Unable to seek");
             let xvc_info = XvcInfo::read(&mut file).await?;
+            encryption_key_ids = xvc_info.xvc_encryption_key_id.clone();
 
             let region_count = xvc_info.region_count;
 
@@ -444,6 +451,7 @@ impl XvdFile {
             drive_data_offset,
             encrypted_section_infos: enc_sections,
             user_data_offset,
+            encryption_key_ids,
         })
     }
 

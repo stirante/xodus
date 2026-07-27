@@ -77,6 +77,19 @@ Running cli in debug
 cargo run -- --help
 ```
 
+Extracting with an existing CIK does not initialize online account
+credentials:
+
+```bash
+xodus-cli extract package.msixvc destination --cik-file KEY.cik
+```
+
+The CIK file uses the same format produced by `xodus-cli license`: its
+16-byte little-endian key GUID followed by the 32-byte AES-XTS key. Xodus
+rejects a CIK whose GUID does not match the package's required encryption key
+GUID. Treat CIK files as secrets; Xodus reads the selected file in place and
+does not copy or print its key bytes.
+
 Running xodus-service in debug
 
 ```

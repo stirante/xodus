@@ -4,6 +4,7 @@ use fs2::available_space;
 use futures_util::{StreamExt, stream};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use msixvc::{
+    cik::parse_cik,
     streaming,
     xvd::{SegmentFile, XvdFile},
 };
@@ -33,6 +34,14 @@ enum ProgressEvent {
     UpdateStatus { name: String },
 }
 
+async fn load_cik(path: &Path, package_key_ids: &HashMap<u16, Uuid>) -> Result<[u8; 32], String> {
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|err| format!("failed to read CIK file: {err}"))?;
+    parse_cik(&bytes, package_key_ids)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     client: &reqwest::Client,
     tokens: &TokenManager,
@@ -41,9 +50,10 @@ pub async fn run(
     try_skip_ntfs: bool,
     parallel: Option<usize>,
     market: Option<String>,
+    cik_file: Option<String>,
 ) -> ExitCode {
     let (tx, rx) = tokio::sync::mpsc::channel::<ProgressEvent>(256);
-    if source.starts_with("file://") {
+    let succeeded = if source.starts_with("file://") {
         let fsrc = source.strip_prefix("file://").unwrap_or_default();
         let f = File::open(fsrc).await.unwrap();
         let l = f.metadata().await.unwrap().len();
@@ -54,13 +64,14 @@ pub async fn run(
             try_skip_ntfs,
             parallel,
             market,
+            cik_file,
             f,
             l,
             &source,
             &tx,
             rx,
         )
-        .await;
+        .await
     } else {
         let vurl = if source.starts_with("http://") || source.starts_with("https://") {
             source
@@ -130,18 +141,24 @@ pub async fn run(
             try_skip_ntfs,
             parallel,
             market,
+            cik_file,
             http_file,
             l,
             url,
             &tx,
             rx,
         )
-        .await;
-    }
+        .await
+    };
 
-    ExitCode::SUCCESS
+    if succeeded {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_cli_reader<Reader>(
     client: &reqwest::Client,
     tokens: &TokenManager,
@@ -149,12 +166,13 @@ async fn run_cli_reader<Reader>(
     try_skip_ntfs: bool,
     parallel: Option<usize>,
     market: Option<String>,
+    cik_file: Option<String>,
     reader: Reader,
     l: u64,
     url: &str,
     tx: &Sender<ProgressEvent>,
     mut rx: Receiver<ProgressEvent>,
-) -> ()
+) -> bool
 where
     Reader: AsyncRead + Unpin,
 {
@@ -201,21 +219,30 @@ where
 
         total_progess.abandon();
     });
-    run_reader(
+    match run_reader(
         client,
         tokens,
         destination,
         try_skip_ntfs,
         parallel,
         market,
+        cik_file,
         reader,
         l,
         url,
         tx,
     )
     .await
+    {
+        Ok(()) => true,
+        Err(err) => {
+            eprintln!("{err}");
+            false
+        }
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_reader<Reader>(
     client: &reqwest::Client,
     tokens: &TokenManager,
@@ -223,11 +250,12 @@ async fn run_reader<Reader>(
     try_skip_ntfs: bool,
     parallel: Option<usize>,
     market: Option<String>,
+    cik_file: Option<String>,
     reader: Reader,
     l: u64,
     url: &str,
     tx: &Sender<ProgressEvent>,
-) -> ()
+) -> Result<(), String>
 where
     Reader: AsyncRead + Unpin,
 {
@@ -297,30 +325,30 @@ where
         }
     }
 
-    let license = get_license(
-        client,
-        tokens,
-        remote_xvd.content_id().to_string(),
-        market.unwrap_or("neutral".to_string()),
-    )
-    .await;
-    if let Err(err) = license {
-        eprintln!("{}", err);
-        return;
-    }
-    let (key, game_splicense) = license.unwrap();
-    if game_splicense.content_keys.len() != 1 {
-        eprintln!(
-            "unexpected number of content keys {}",
-            game_splicense.content_keys.len()
-        );
-        return;
-    }
-    let Some((_, content_key)) = game_splicense.content_keys.into_iter().next() else {
-        return;
+    let full_key = if let Some(path) = cik_file {
+        match load_cik(Path::new(&path), remote_xvd.encryption_key_ids()).await {
+            Ok(key) => key,
+            Err(err) => return Err(err),
+        }
+    } else {
+        let (key, game_splicense) = get_license(
+            client,
+            tokens,
+            remote_xvd.content_id().to_string(),
+            market.unwrap_or("neutral".to_string()),
+        )
+        .await?;
+        if game_splicense.content_keys.len() != 1 {
+            return Err(format!(
+                "unexpected number of content keys {}",
+                game_splicense.content_keys.len()
+            ));
+        }
+        let Some((_, content_key)) = game_splicense.content_keys.into_iter().next() else {
+            return Err("license contains no content key".to_owned());
+        };
+        *content_key.unpack(&key).expect("failed to unpack")
     };
-
-    let full_key = content_key.unpack(&key).expect("failed to unpack");
 
     let total_size = rfiles
         .iter()
@@ -340,25 +368,23 @@ where
     let available_free_space = match available_space(out) {
         Ok(space) => space,
         Err(err) => {
-            eprintln!(
+            return Err(format!(
                 "failed to determine available space for {}: {}",
                 out.display(),
                 err
-            );
-            return;
+            ));
         }
     };
 
     if available_free_space < required_free_space {
-        eprintln!(
+        return Err(format!(
             "not enough free disk space on {}: need {} bytes, have {} bytes (remaining cache: {}, files: {})",
             out.display(),
             required_free_space,
             available_free_space,
             remaining_cache_size,
             total_size
-        );
-        return;
+        ));
     }
 
     tx.send(ProgressEvent::UpdateRemaining {
@@ -435,13 +461,13 @@ where
             if let Some(fpath) = url.strip_prefix("file://") {
                 let mut i = File::open(&fpath).await.unwrap();
                 remote_xvd_ref
-                    .extract_file(&mut i, &mut fout, &job.content, *full_key, progress)
+                    .extract_file(&mut i, &mut fout, &job.content, full_key, progress)
                     .await
                     .expect("msg");
                 tx.send(ProgressEvent::Finished { id }).await.ok();
             } else {
                 remote_xvd_ref
-                    .download_file_http(&client, url, &mut fout, &job.content, *full_key, progress)
+                    .download_file_http(&client, url, &mut fout, &job.content, full_key, progress)
                     .await
                     .expect("msg");
                 tx.send(ProgressEvent::Finished { id }).await.ok();
@@ -452,4 +478,5 @@ where
 
     std::fs::remove_file(&final_path).ok();
     std::fs::rename(&cache_path, &final_path).expect("ok");
+    Ok(())
 }

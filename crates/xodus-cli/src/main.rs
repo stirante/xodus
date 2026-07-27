@@ -35,6 +35,8 @@ enum SubCommand {
     Extract {
         path: String,
         destination: String,
+        #[arg(long, help = "CIK file containing its GUID and 32-byte XTS key")]
+        cik_file: Option<String>,
         #[arg(short, long)]
         market: Option<String>,
     },
@@ -116,9 +118,21 @@ async fn main() -> ExitCode {
         .unwrap();
     let args = CliArgs::parse();
 
-    xodus::secrets::init_secrets().expect("Unable to initialize credentials");
-    let tokens = TokenManager::with_keychain_and_memory();
-    xodus::tokens::device::ensure_device_credentials(&client, &tokens).await;
+    let offline_cik = matches!(
+        &args.command,
+        SubCommand::Extract {
+            cik_file: Some(_),
+            ..
+        }
+    );
+    let tokens = if offline_cik {
+        TokenManager::with_memory()
+    } else {
+        xodus::secrets::init_secrets().expect("Unable to initialize credentials");
+        let tokens = TokenManager::with_keychain_and_memory();
+        xodus::tokens::device::ensure_device_credentials(&client, &tokens).await;
+        tokens
+    };
 
     let code = match args.command {
         SubCommand::Download {
@@ -144,6 +158,7 @@ async fn main() -> ExitCode {
         SubCommand::Extract {
             path,
             destination,
+            cik_file,
             market,
         } => {
             commands::extract::run(
@@ -152,6 +167,7 @@ async fn main() -> ExitCode {
                 path,
                 destination,
                 market.unwrap_or("neutral".to_string()),
+                cik_file,
             )
             .await
         }
@@ -170,6 +186,7 @@ async fn main() -> ExitCode {
                 try_skip_ntfs,
                 parallel,
                 market,
+                None,
             )
             .await
         }
