@@ -124,6 +124,24 @@ Options:
   -V, --version  Print version
 ```
 
+Local development-test packages created with MakePkg's default `/lt`
+encryption can be extracted without an online license:
+
+```bash
+xodus-cli extract package.msixvc destination --development-test-cik
+```
+
+Xodus verifies that the package's slot-0 encryption-key GUID is the
+well-known development-test GUID before using the bundled key. Packages using
+another key are rejected. A directly usable 48-byte Xodus/XvdTool CIK can be
+selected instead:
+
+```bash
+xodus-cli extract package.msixvc destination --cik-file matching.cik
+```
+
+These options are mutually exclusive. An EKB sidecar is not a CIK file.
+
 ## Special Thanks
 
 - [XvdTool.Streaming](https://github.com/LukeFZ/XvdTool.Streaming) and [CikExtractor](https://github.com/LukeFZ/CikExtractor) by LukeFZ

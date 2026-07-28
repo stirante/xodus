@@ -11,6 +11,7 @@ pub async fn run(
     destination: String,
     market: String,
     cik_file: Option<String>,
+    development_test_cik: bool,
 ) -> ExitCode {
     streaming::run(
         client,
@@ -21,6 +22,7 @@ pub async fn run(
         None,
         Some(market),
         cik_file,
+        development_test_cik,
     )
     .await
 }

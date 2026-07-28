@@ -35,8 +35,18 @@ enum SubCommand {
     Extract {
         path: String,
         destination: String,
-        #[arg(long, help = "CIK file containing its GUID and 32-byte XTS key")]
+        #[arg(
+            long,
+            conflicts_with = "development_test_cik",
+            help = "CIK file containing its GUID and 32-byte XTS key"
+        )]
         cik_file: Option<String>,
+        #[arg(
+            long,
+            default_value_t = false,
+            help = "Use the well-known MakePkg /lt development-test CIK"
+        )]
+        development_test_cik: bool,
         #[arg(short, long)]
         market: Option<String>,
     },
@@ -123,6 +133,9 @@ async fn main() -> ExitCode {
         SubCommand::Extract {
             cik_file: Some(_),
             ..
+        } | SubCommand::Extract {
+            development_test_cik: true,
+            ..
         }
     );
     let tokens = if offline_cik {
@@ -159,6 +172,7 @@ async fn main() -> ExitCode {
             path,
             destination,
             cik_file,
+            development_test_cik,
             market,
         } => {
             commands::extract::run(
@@ -168,6 +182,7 @@ async fn main() -> ExitCode {
                 destination,
                 market.unwrap_or("neutral".to_string()),
                 cik_file,
+                development_test_cik,
             )
             .await
         }
@@ -187,6 +202,7 @@ async fn main() -> ExitCode {
                 parallel,
                 market,
                 None,
+                false,
             )
             .await
         }

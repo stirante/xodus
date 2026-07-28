@@ -4,7 +4,7 @@ use fs2::available_space;
 use futures_util::{StreamExt, stream};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use msixvc::{
-    cik::parse_cik,
+    cik::{development_test_cik, parse_cik},
     streaming,
     xvd::{SegmentFile, XvdFile},
 };
@@ -51,6 +51,7 @@ pub async fn run(
     parallel: Option<usize>,
     market: Option<String>,
     cik_file: Option<String>,
+    use_development_test_cik: bool,
 ) -> ExitCode {
     let (tx, rx) = tokio::sync::mpsc::channel::<ProgressEvent>(256);
     let succeeded = if source.starts_with("file://") {
@@ -65,6 +66,7 @@ pub async fn run(
             parallel,
             market,
             cik_file,
+            use_development_test_cik,
             f,
             l,
             &source,
@@ -142,6 +144,7 @@ pub async fn run(
             parallel,
             market,
             cik_file,
+            use_development_test_cik,
             http_file,
             l,
             url,
@@ -167,6 +170,7 @@ async fn run_cli_reader<Reader>(
     parallel: Option<usize>,
     market: Option<String>,
     cik_file: Option<String>,
+    use_development_test_cik: bool,
     reader: Reader,
     l: u64,
     url: &str,
@@ -227,6 +231,7 @@ where
         parallel,
         market,
         cik_file,
+        use_development_test_cik,
         reader,
         l,
         url,
@@ -251,6 +256,7 @@ async fn run_reader<Reader>(
     parallel: Option<usize>,
     market: Option<String>,
     cik_file: Option<String>,
+    use_development_test_cik: bool,
     reader: Reader,
     l: u64,
     url: &str,
@@ -330,6 +336,8 @@ where
             Ok(key) => key,
             Err(err) => return Err(err),
         }
+    } else if use_development_test_cik {
+        development_test_cik(remote_xvd.encryption_key_ids())?
     } else {
         let (key, game_splicense) = get_license(
             client,
